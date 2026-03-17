@@ -1,0 +1,276 @@
+version: "3.9"
+
+services:
+
+  # ─── Spring Boot App ──────────────────────────────────────────────────────
+  demat-service:
+    build: .
+    image: demat-account-service:latest
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATA_MONGODB_URI: mongodb://mongo1:27017,mongo2:27017,mongo3:27017/demat_db?replicaSet=rs0
+      SPRING_REDIS_CLUSTER_NODES: redis-master1:6379,redis-master2:6380,redis-master3:6381,redis-slave1:6382,redis-slave2:6383,redis-slave3:6384
+      SPRING_RABBITMQ_ADDRESSES: rabbitmq1:5672,rabbitmq2:5672,rabbitmq3:5672
+    depends_on:
+      - mongo1
+      - redis-master1
+      - rabbitmq1
+    networks:
+      - demat-net
+    restart: unless-stopped
+
+  # ─── Kong API Gateway (3 nodes) ───────────────────────────────────────────
+  kong1:
+    image: kong:3.5
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /etc/kong/kong.yml
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+    volumes:
+      - ./kong/kong.yml:/etc/kong/kong.yml
+    ports:
+      - "8000:8000"
+      - "8001:8001"
+    networks:
+      - demat-net
+    restart: unless-stopped
+
+  kong2:
+    image: kong:3.5
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /etc/kong/kong.yml
+    volumes:
+      - ./kong/kong.yml:/etc/kong/kong.yml
+    ports:
+      - "8002:8000"
+    networks:
+      - demat-net
+    restart: unless-stopped
+
+  kong3:
+    image: kong:3.5
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /etc/kong/kong.yml
+    volumes:
+      - ./kong/kong.yml:/etc/kong/kong.yml
+    ports:
+      - "8003:8000"
+    networks:
+      - demat-net
+    restart: unless-stopped
+
+  # ─── MongoDB Replica Set ──────────────────────────────────────────────────
+  mongo1:
+    image: mongo:7.0
+    command: mongod --replSet rs0 --bind_ip_all
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo1-data:/data/db
+    networks:
+      - demat-net
+    restart: unless-stopped
+
+  mongo2:
+    image: mongo:7.0
+    command: mongod --replSet rs0 --bind_ip_all
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongo2-data:/data/db
+    networks:
+      - demat-net
+    restart: unless-stopped
+
+  mongo3:
+    image: mongo:7.0
+    command: mongod --replSet rs0 --bind_ip_all
+    ports:
+      - "27019:27017"
+    volumes:
+      - mongo3-data:/data/db
+    networks:
+      - demat-net
+    restart: unless-stopped
+
+  # Init replica set (runs once)
+  mongo-init:
+    image: mongo:7.0
+    depends_on:
+      - mongo1
+      - mongo2
+      - mongo3
+    networks:
+      - demat-net
+    command: >
+      mongosh --host mongo1:27017 --eval
+      "rs.initiate({_id:'rs0',members:[
+        {_id:0,host:'mongo1:27017',priority:2},
+        {_id:1,host:'mongo2:27017',priority:1},
+        {_id:2,host:'mongo3:27017',arbiterOnly:true}
+      ]})"
+    restart: "no"
+
+  # ─── Redis Cluster (3 masters + 3 slaves) ────────────────────────────────
+  redis-master1:
+    image: redis:7.2-alpine
+    command: redis-server --port 6379 --cluster-enabled yes --cluster-config-file nodes.conf --cluster-node-timeout 5000 --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-master1-data:/data
+    networks:
+      - demat-net
+
+  redis-master2:
+    image: redis:7.2-alpine
+    command: redis-server --port 6380 --cluster-enabled yes --cluster-config-file nodes.conf --cluster-node-timeout 5000 --appendonly yes
+    ports:
+      - "6380:6380"
+    volumes:
+      - redis-master2-data:/data
+    networks:
+      - demat-net
+
+  redis-master3:
+    image: redis:7.2-alpine
+    command: redis-server --port 6381 --cluster-enabled yes --cluster-config-file nodes.conf --cluster-node-timeout 5000 --appendonly yes
+    ports:
+      - "6381:6381"
+    volumes:
+      - redis-master3-data:/data
+    networks:
+      - demat-net
+
+  redis-slave1:
+    image: redis:7.2-alpine
+    command: redis-server --port 6382 --cluster-enabled yes --cluster-config-file nodes.conf --cluster-node-timeout 5000 --appendonly yes
+    ports:
+      - "6382:6382"
+    volumes:
+      - redis-slave1-data:/data
+    networks:
+      - demat-net
+
+  redis-slave2:
+    image: redis:7.2-alpine
+    command: redis-server --port 6383 --cluster-enabled yes --cluster-config-file nodes.conf --cluster-node-timeout 5000 --appendonly yes
+    ports:
+      - "6383:6383"
+    volumes:
+      - redis-slave2-data:/data
+    networks:
+      - demat-net
+
+  redis-slave3:
+    image: redis:7.2-alpine
+    command: redis-server --port 6384 --cluster-enabled yes --cluster-config-file nodes.conf --cluster-node-timeout 5000 --appendonly yes
+    ports:
+      - "6384:6384"
+    volumes:
+      - redis-slave3-data:/data
+    networks:
+      - demat-net
+
+  redis-cluster-init:
+    image: redis:7.2-alpine
+    depends_on:
+      - redis-master1
+      - redis-master2
+      - redis-master3
+      - redis-slave1
+      - redis-slave2
+      - redis-slave3
+    networks:
+      - demat-net
+    command: >
+      redis-cli --cluster create
+        redis-master1:6379 redis-master2:6380 redis-master3:6381
+        redis-slave1:6382 redis-slave2:6383 redis-slave3:6384
+        --cluster-replicas 1 --cluster-yes
+    restart: "no"
+
+  # ─── RabbitMQ Cluster (3 brokers) ────────────────────────────────────────
+  rabbitmq1:
+    image: rabbitmq:3.12-management
+    hostname: rabbitmq1
+    environment:
+      RABBITMQ_ERLANG_COOKIE: "SECRET_COOKIE_VALUE"
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: admin123
+      RABBITMQ_DEFAULT_VHOST: /demat
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq1-data:/var/lib/rabbitmq
+    networks:
+      - demat-net
+
+  rabbitmq2:
+    image: rabbitmq:3.12-management
+    hostname: rabbitmq2
+    environment:
+      RABBITMQ_ERLANG_COOKIE: "SECRET_COOKIE_VALUE"
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: admin123
+      RABBITMQ_DEFAULT_VHOST: /demat
+    ports:
+      - "5673:5672"
+    volumes:
+      - rabbitmq2-data:/var/lib/rabbitmq
+    networks:
+      - demat-net
+    command: >
+      bash -c "rabbitmq-server &
+        sleep 10 &&
+        rabbitmqctl stop_app &&
+        rabbitmqctl join_cluster rabbit@rabbitmq1 &&
+        rabbitmqctl start_app &&
+        wait"
+
+  rabbitmq3:
+    image: rabbitmq:3.12-management
+    hostname: rabbitmq3
+    environment:
+      RABBITMQ_ERLANG_COOKIE: "SECRET_COOKIE_VALUE"
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: admin123
+      RABBITMQ_DEFAULT_VHOST: /demat
+    ports:
+      - "5674:5672"
+    volumes:
+      - rabbitmq3-data:/var/lib/rabbitmq
+    networks:
+      - demat-net
+    command: >
+      bash -c "rabbitmq-server &
+        sleep 15 &&
+        rabbitmqctl stop_app &&
+        rabbitmqctl join_cluster rabbit@rabbitmq1 &&
+        rabbitmqctl start_app &&
+        wait"
+
+networks:
+  demat-net:
+    driver: bridge
+
+volumes:
+  mongo1-data:
+  mongo2-data:
+  mongo3-data:
+  redis-master1-data:
+  redis-master2-data:
+  redis-master3-data:
+  redis-slave1-data:
+  redis-slave2-data:
+  redis-slave3-data:
+  rabbitmq1-data:
+  rabbitmq2-data:
+  rabbitmq3-data:

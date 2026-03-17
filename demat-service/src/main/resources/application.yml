@@ -1,0 +1,95 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /api/v1
+
+spring:
+  application:
+    name: demat-account-service
+
+  # MongoDB Replica Set
+  data:
+    mongodb:
+      uri: mongodb://mongo1:27017,mongo2:27017,mongo3:27017/demat_db?replicaSet=rs0&authSource=admin
+      auto-index-creation: true
+
+  # Redis Cluster (3 masters + 3 replicas)
+  redis:
+    cluster:
+      nodes:
+        - redis-master1:6379
+        - redis-master2:6380
+        - redis-master3:6381
+        - redis-slave1:6382
+        - redis-slave2:6383
+        - redis-slave3:6384
+      max-redirects: 3
+    timeout: 2000ms
+    lettuce:
+      cluster:
+        refresh:
+          adaptive: true
+          period: 30s
+      pool:
+        max-active: 20
+        max-idle: 10
+        min-idle: 5
+
+  # RabbitMQ Cluster (3 brokers)
+  rabbitmq:
+    addresses: rabbitmq1:5672,rabbitmq2:5672,rabbitmq3:5672
+    username: admin
+    password: admin123
+    virtual-host: /demat
+    connection-timeout: 5000ms
+    publisher-confirms: true
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        retry:
+          enabled: true
+          initial-interval: 1000ms
+          max-attempts: 3
+          multiplier: 2.0
+
+# JWT Configuration
+jwt:
+  secret: demat-secret-key-must-be-256-bits-long-for-HS256-algorithm-security
+  access-token-expiry: 900000       # 15 minutes in ms
+  refresh-token-expiry: 604800000   # 7 days in ms
+  issuer: demat-account-service
+
+# RabbitMQ Exchange / Queue config
+rabbitmq:
+  exchange: demat.account.exchange
+  queues:
+    created: demat.account.created
+    updated: demat.account.updated
+    deleted: demat.account.deleted
+  routing-keys:
+    created: account.created
+    updated: account.updated
+    deleted: account.deleted
+
+# Redis key prefixes
+redis:
+  keys:
+    blacklist: jwt:blacklist:
+    account-cache: demat:account:
+    customer-accounts: demat:customer:
+
+# Actuator
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.demat: DEBUG
+    org.springframework.security: INFO

@@ -1,0 +1,80 @@
+_format_version: "3.0"
+
+# ─── Services ──────────────────────────────────────────────────────────────
+services:
+  - name: demat-account-service
+    url: http://demat-service:8080/api/v1
+    connect_timeout: 5000
+    read_timeout: 30000
+    write_timeout: 30000
+    retries: 3
+
+    routes:
+      # Public auth routes — NO JWT required
+      - name: auth-login
+        paths:
+          - /api/v1/auth/login
+          - /api/v1/auth/refresh
+        methods: [POST]
+        strip_path: false
+
+      # Protected demat routes — JWT required
+      - name: demat-accounts
+        paths:
+          - /api/v1/demat
+        strip_path: false
+        plugins:
+          # JWT Validation at Kong level
+          - name: jwt
+            config:
+              secret_is_base64: false
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+                - nbf
+
+          # Rate limiting per consumer
+          - name: rate-limiting
+            config:
+              minute: 100
+              hour: 1000
+              policy: cluster
+              redis_host: redis-master1
+              redis_port: 6379
+
+          # Request size limit
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 1  # 1 MB
+
+          # Correlation ID for tracing
+          - name: correlation-id
+            config:
+              header_name: X-Correlation-ID
+              generator: uuid
+
+    plugins:
+      # Global response transformation — add security headers
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - "X-Content-Type-Options:nosniff"
+              - "X-Frame-Options:DENY"
+              - "X-XSS-Protection:1; mode=block"
+
+      # Global logging
+      - name: http-log
+        config:
+          http_endpoint: http://log-aggregator:9200
+          timeout: 1000
+          method: POST
+          keepalive: 60000
+
+# ─── Consumers (JWT issuers) ───────────────────────────────────────────────
+consumers:
+  - username: demat-account-service
+    jwt_secrets:
+      - key: demat-account-service
+        secret: demat-secret-key-must-be-256-bits-long-for-HS256-algorithm-security
+        algorithm: HS256
