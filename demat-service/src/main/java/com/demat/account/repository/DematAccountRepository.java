@@ -22,7 +22,7 @@ public interface DematAccountRepository extends MongoRepository<DematAccount, St
 
     Page<DematAccount> findByCustId(String custId, Pageable pageable);
 
-    boolean existsByPanNumber(String panNumber);
+     boolean existsByPanNumber(String panNumber);
 
     boolean existsByAccId(String accId);
 
